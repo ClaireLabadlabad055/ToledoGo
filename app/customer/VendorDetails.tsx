@@ -1,17 +1,37 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
   View, Text, Image, TouchableOpacity, SafeAreaView, StyleSheet, 
   Dimensions, SectionList, Modal, StatusBar, ActivityIndicator 
 } from 'react-native';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { COLORS } from '../../styles/globalStyles';
 import { useCart } from '../../context/CartContext';
-// import { supabase } from '../../config/supabase'; // Adjust this import path to your Supabase client
+import { supabase } from '../../lib/supabase';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 
 const { width, height } = Dimensions.get('window');
 const CARD_WIDTH = (width - 50) / 2; 
+
+const resolveStorageImageUrl = async (value: string | null | undefined) => {
+  if (!value || typeof value !== 'string') return null;
+  if (value.startsWith('http://') || value.startsWith('https://')) return value;
+
+  try {
+    const { data: signedData, error: signedError } = await supabase.storage.from('store-images').createSignedUrl(value, 60 * 60 * 24 * 7);
+    if (!signedError && signedData?.signedUrl) return signedData.signedUrl;
+  } catch (error) {
+    console.error('Failed resolving vendor image via signed URL:', error);
+  }
+
+  try {
+    const { data: publicData } = supabase.storage.from('store-images').getPublicUrl(value);
+    return publicData?.publicUrl || null;
+  } catch (error) {
+    console.error('Failed resolving vendor image via public URL:', error);
+    return null;
+  }
+};
 
 // --- PRODUCT CARD COMPONENT ---
 const ProductCard = ({ item, onAdd, onPress }: { item: any, onAdd: (p: any) => void, onPress: (p: any) => void }) => {
@@ -81,58 +101,91 @@ export default function VendorDetails() {
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
 
-  // --- FETCH VENDOR & PRODUCTS DATA FROM SUPABASE ---
-  useEffect(() => {
-    async function fetchVendorData() {
-      if (!params.id) return;
-      try {
-        setLoading(true);
+  const fetchVendorData = useCallback(async () => {
+    if (!params.id) return;
+    try {
+      setLoading(true);
 
-        // 1. Fetch vendor profiles details matching id row
-        // const { data: vendorData, error: vendorErr } = await supabase
-        //   .from('vendors')
-        //   .select('*')
-        //   .eq('id', params.id)
-        //   .single();
-        // if (vendorErr) throw vendorErr;
+      const vendorId = Number(params.id);
+      const { data: vendorData, error: vendorErr } = await supabase
+        .from('vendors')
+        .select('*')
+        .eq('id', vendorId)
+        .maybeSingle();
 
-        // Mocking database response schema for demonstration
-        const vendorData = {
-          id: params.id,
-          name: (params.name as string) || "Toledo Delicacies Hub",
-          description: "Authentic homemade local treats prepared fresh daily.",
-          location: "Poblacion, Toledo City, Cebu",
-          cover_image: null,
-          rating: "4.9",
-          distance: "1.2 km",
-          delivery_time: "15-20 mins"
-        };
-        setVendor(vendorData);
+      if (vendorErr) throw vendorErr;
 
-        // 2. Fetch associated products matching foreign key relation
-        // const { data: productData, error: prodErr } = await supabase
-        //   .from('products')
-        //   .select('*')
-        //   .eq('vendor_id', params.id);
-        // if (prodErr) throw prodErr;
+      const storedCoverImage = vendorData?.cover_image || vendorData?.coverImage || vendorData?.image_url || vendorData?.image || ((params.image as string) || null);
+      const resolvedCoverImage = storedCoverImage ? await resolveStorageImageUrl(storedCoverImage) : null;
 
-        // Mocking database array response structured like your Supabase tables
-        const productData = [
-          { id: 'p1', name: 'Premium Pintos Package', desc: 'Sweet corn ground treats wrapped in husks.', price: 180, stock: 15, order_type: 'Special Package', img: null },
-          { id: 'p2', name: 'Fresh Pintos (Single)', desc: 'Individual native corn delicacy.', price: 20, stock: 50, order_type: 'Single Order', img: null },
-          { id: 'p3', name: 'Special Torta', desc: 'Traditional rich lard sponge cake.', price: 35, stock: 0, order_type: 'Single Order', img: null }
-        ];
-        setProducts(productData);
+      const normalizedVendor = {
+        id: vendorData?.id ?? params.id,
+        name: vendorData?.store_name || (params.name as string) || 'Toledo Delicacies Hub',
+        description: vendorData?.description || 'Fresh homemade delicacies prepared daily.',
+        location: vendorData?.location || 'Toledo City, Cebu',
+        cover_image: resolvedCoverImage || storedCoverImage || null,
+        rating: vendorData?.rating?.toString() || '5.0',
+        distance: vendorData?.distance || '0.0 km',
+        delivery_time: vendorData?.delivery_time || '15-20 mins'
+      };
+      setVendor(normalizedVendor);
 
-      } catch (error) {
-        console.error("Database connection failure:", error);
-      } finally {
-        setLoading(false);
-      }
+      const { data: productData, error: prodErr } = await supabase
+        .from('products')
+        .select('*')
+        .eq('vendor_id', vendorId)
+        .order('created_at', { ascending: false });
+
+      if (prodErr) throw prodErr;
+
+      const mappedProducts = (productData || []).map((product: any) => ({
+        id: product.id?.toString(),
+        name: product.name,
+        desc: product.description || 'A local favorite.',
+        price: Number(product.price) || 0,
+        stock: Number(product.stock) || 0,
+        order_type: product.order_type || 'Single Order',
+        img: product.image_url || null,
+        vendorName: product.vendor_name || normalizedVendor.name
+      }));
+
+      setProducts(mappedProducts);
+    } catch (error) {
+      console.error('Database connection failure:', error);
+    } finally {
+      setLoading(false);
     }
+  }, [params.id, params.image, params.name]);
 
+  useEffect(() => {
     fetchVendorData();
-  }, [params.id]);
+  }, [fetchVendorData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchVendorData();
+    }, [fetchVendorData])
+  );
+
+  useEffect(() => {
+    if (!params.id) return;
+
+    const vendorId = Number(params.id);
+    const channel = supabase.channel(`vendor-sync-${vendorId}`);
+
+    channel
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'vendors', filter: `id=eq.${vendorId}` }, () => {
+        fetchVendorData();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products', filter: `vendor_id=eq.${vendorId}` }, () => {
+        fetchVendorData();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [fetchVendorData, params.id]);
 
   // --- SECTIONS SORTING LOGIC ---
   const groupedProducts = useMemo(() => {

@@ -1,71 +1,77 @@
-import React from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  TouchableOpacity, 
-  ScrollView, 
-  StatusBar, 
-  SafeAreaView, 
-  Dimensions, 
-  Platform 
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  StatusBar,
+  SafeAreaView,
+  Dimensions,
+  Platform
 } from 'react-native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { COLORS, SHADOWS } from '../../styles/globalStyles';
+import { supabase } from '../../lib/supabase';
 
-// Get device width for responsive grid
 const { width } = Dimensions.get('window');
-
-const PLATFORM_STATS = [
-  { 
-    id: '1', 
-    label: 'Total Sales', 
-    value: '₱142,500', 
-    icon: 'currency-php', 
-    color: '#4F46E5' 
-  },
-  { 
-    id: '2', 
-    label: 'Active Vendors', 
-    value: '12', 
-    icon: 'storefront-outline', 
-    color: '#059669' 
-  },
-  { 
-    id: '3', 
-    label: 'Total Orders', 
-    value: '842', 
-    icon: 'shopping-outline', 
-    color: '#D97706' 
-  },
-  { 
-    id: '4', 
-    label: 'New Users', 
-    value: '156', 
-    icon: 'account-plus-outline', 
-    color: '#7C3AED' 
-  },
-];
-
-const RECENT_VENDORS = [
-  { id: 'v1', name: 'Takoyaki Corner', status: 'Active', sales: '₱12,400', rating: 4.8 },
-  { id: 'v2', name: 'Siomai House', status: 'Pending', sales: '₱0', rating: 0 },
-  { id: 'v3', name: 'Fruit Shake Hub', status: 'Active', sales: '₱8,200', rating: 4.5 },
-];
 
 export default function AdminDashboard() {
   const router = useRouter();
+  const [stats, setStats] = useState({ sales: '₱0', vendors: 0, orders: 0, users: 0 });
+  const [recentVendors, setRecentVendors] = useState([]);
+
+  useEffect(() => {
+    const loadAdminData = async () => {
+      try {
+        const [{ count: userCount }, { count: vendorCount }, { count: orderCount }, { data: orderRows }, { data: vendorRows }] = await Promise.all([
+          supabase.from('profiles').select('*', { count: 'exact', head: true }),
+          supabase.from('vendors').select('*', { count: 'exact', head: true }),
+          supabase.from('orders').select('*', { count: 'exact', head: true }),
+          supabase.from('orders').select('total_amount'),
+          supabase.from('vendors').select('store_name, location, created_at').order('created_at', { ascending: false }).limit(3)
+        ]);
+
+        const salesTotal = (orderRows || []).reduce((sum, row) => sum + Number(row.total_amount || 0), 0);
+        setStats({
+          sales: `₱${salesTotal.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          vendors: vendorCount || 0,
+          orders: orderCount || 0,
+          users: userCount || 0,
+        });
+
+        setRecentVendors((vendorRows || []).map((vendor) => ({
+          id: vendor.store_name,
+          name: vendor.store_name || 'Unnamed Vendor',
+          status: 'Active',
+          sales: '₱0',
+          rating: 5.0,
+          location: vendor.location || 'Toledo City'
+        })));
+      } catch (error) {
+        console.error('Admin dashboard sync error:', error?.message || error);
+      }
+    };
+
+    loadAdminData();
+  }, []);
 
   const handleLogout = () => {
     router.replace('/login');
   };
 
+  const platformStats = [
+    { id: '1', label: 'Total Sales', value: stats.sales, icon: 'currency-php', color: '#4F46E5' },
+    { id: '2', label: 'Active Vendors', value: stats.vendors.toString(), icon: 'storefront-outline', color: '#059669' },
+    { id: '3', label: 'Total Orders', value: stats.orders.toString(), icon: 'shopping-outline', color: '#D97706' },
+    { id: '4', label: 'New Users', value: stats.users.toString(), icon: 'account-plus-outline', color: '#7C3AED' },
+  ];
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFF" />
-      
-      {/* --- HEADER SECTION --- */}
+
       <View style={styles.header}>
         <SafeAreaView>
           <View style={styles.headerContent}>
@@ -80,16 +86,12 @@ export default function AdminDashboard() {
         </SafeAreaView>
       </View>
 
-      <ScrollView 
-        showsVerticalScrollIndicator={false} 
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* --- KPI STATS GRID --- */}
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
         <View style={styles.statsGrid}>
-          {PLATFORM_STATS.map((stat) => (
+          {platformStats.map((stat) => (
             <View key={stat.id} style={[styles.statCard, SHADOWS?.small]}>
               <View style={[styles.iconCircle, { backgroundColor: stat.color + '15' }]}>
-                <MaterialCommunityIcons name={stat.icon as any} size={22} color={stat.color} />
+                <MaterialCommunityIcons name={stat.icon} size={22} color={stat.color} />
               </View>
               <Text style={styles.statValue}>{stat.value}</Text>
               <Text style={styles.statLabel}>{stat.label}</Text>
@@ -97,23 +99,16 @@ export default function AdminDashboard() {
           ))}
         </View>
 
-        {/* --- QUICK ACTIONS --- */}
         <Text style={styles.sectionTitle}>System Control</Text>
         <View style={styles.actionRow}>
-          <TouchableOpacity 
-            style={[styles.actionCard, SHADOWS?.small]} 
-            onPress={() => router.push('/admin/vendor')}
-          >
+          <TouchableOpacity style={[styles.actionCard, SHADOWS?.small]} onPress={() => router.push('/admin/vendor')}>
             <View style={[styles.actionIcon, { backgroundColor: '#EEF2FF' }]}>
               <Feather name="users" size={24} color="#4F46E5" />
             </View>
             <Text style={styles.actionText}>Manage Vendors</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            style={[styles.actionCard, SHADOWS?.small]} 
-            onPress={() => router.push('/admin/approvals')}
-          >
+          <TouchableOpacity style={[styles.actionCard, SHADOWS?.small]} onPress={() => router.push('/admin/approvals')}>
             <View style={[styles.actionIcon, { backgroundColor: '#FFF7ED' }]}>
               <Feather name="check-square" size={24} color="#D97706" />
             </View>
@@ -122,22 +117,13 @@ export default function AdminDashboard() {
           </TouchableOpacity>
         </View>
 
-        {/* --- VENDOR PERFORMANCE LIST --- */}
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Top Performing Vendors</Text>
           <TouchableOpacity><Text style={styles.viewAll}>View All</Text></TouchableOpacity>
         </View>
 
-        {RECENT_VENDORS.map((vendor) => (
-          <TouchableOpacity 
-            key={vendor.id} 
-            style={styles.vendorItem}
-            // NAVIGATE TO DETAILS
-            onPress={() => router.push({
-              pathname: '/admin/vendor-details',
-              params: { id: vendor.id, name: vendor.name }
-            })}
-          >
+        {recentVendors.map((vendor) => (
+          <TouchableOpacity key={vendor.id} style={styles.vendorItem} onPress={() => router.push({ pathname: '/admin/vendor-details', params: { id: vendor.id, name: vendor.name } })}>
             <View style={styles.vendorInfo}>
               <View style={styles.vendorAvatar}>
                 <Text style={styles.avatarText}>{vendor.name.charAt(0)}</Text>
@@ -145,8 +131,8 @@ export default function AdminDashboard() {
               <View>
                 <Text style={styles.vendorNameText}>{vendor.name}</Text>
                 <View style={styles.statusRow}>
-                  <View style={[styles.statusDot, { backgroundColor: vendor.status === 'Active' ? '#10B981' : '#F59E0B' }]} />
-                  <Text style={styles.statusText}>{vendor.status}</Text>
+                  <View style={[styles.statusDot, { backgroundColor: '#10B981' }]} />
+                  <Text style={styles.statusText}>{vendor.location}</Text>
                 </View>
               </View>
             </View>
@@ -163,9 +149,9 @@ export default function AdminDashboard() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  header: { 
+  header: {
     backgroundColor: '#FFF',
-    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0, 
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
     elevation: 2,
@@ -175,17 +161,17 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
   },
   headerContent: {
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    paddingHorizontal: 25, 
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 25,
     paddingVertical: 20,
   },
-  adminTag: { 
-    fontSize: 11, 
-    fontWeight: '800', 
-    color: COLORS.primary, 
-    textTransform: 'uppercase', 
+  adminTag: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.primary,
+    textTransform: 'uppercase',
     letterSpacing: 1.2,
     marginBottom: 2
   },
@@ -193,11 +179,11 @@ const styles = StyleSheet.create({
   logoutBtn: { padding: 12, backgroundColor: '#FFF1F1', borderRadius: 14 },
   scrollContent: { padding: 20, paddingTop: 10 },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 25 },
-  statCard: { 
-    backgroundColor: '#FFF', 
-    width: (width - 55) / 2, // Uses the width constant correctly
-    padding: 20, 
-    borderRadius: 24, 
+  statCard: {
+    backgroundColor: '#FFF',
+    width: (width - 55) / 2,
+    padding: 20,
+    borderRadius: 24,
     marginBottom: 15,
   },
   iconCircle: { width: 44, height: 44, borderRadius: 14, justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
@@ -212,13 +198,13 @@ const styles = StyleSheet.create({
   actionText: { fontSize: 13, fontWeight: '900', color: '#334155' },
   badge: { position: 'absolute', top: 18, right: 18, backgroundColor: '#EF4444', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 10 },
   badgeText: { color: '#FFF', fontSize: 10, fontWeight: '900' },
-  vendorItem: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    backgroundColor: '#FFF', 
-    padding: 18, 
-    borderRadius: 22, 
+  vendorItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    padding: 18,
+    borderRadius: 22,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: '#F1F5F9'

@@ -1,22 +1,44 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  View, Text, Image, TouchableOpacity, SafeAreaView, StyleSheet, 
-  Dimensions, SectionList, Modal, StatusBar, TextInput, Alert, ScrollView 
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  TouchableOpacity,
+  SafeAreaView,
+  StyleSheet,
+  Dimensions,
+  SectionList,
+  Modal,
+  StatusBar,
+  TextInput,
+  Alert,
 } from 'react-native';
 import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRouter, Stack } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { supabase } from '../../lib/supabase';
 import { COLORS } from '../../styles/globalStyles';
-import { useProducts } from '../../context/ProductContext'; 
-import { useVendor } from '../../context/VendorContext'; 
+import { useProducts } from '../../context/ProductContext';
+import { useVendor } from '../../context/VendorContext';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 50) / 2;
 
-const VendorProductCard = ({ item, onDelete }: { item: any, onDelete: (id: string) => void }) => {
+interface Product {
+  id: string;
+  name: string;
+  orderType: string;
+  price: number | string;
+  stock: number;
+  desc: string;
+  category: string;
+  vendorId: string;
+  img?: string | any;
+}
+
+const VendorProductCard = ({ item, onDelete, onEdit }: { item: Product; onDelete: (id: string) => void; onEdit: (item: Product) => void }) => {
   const renderImg = () => {
     if (typeof item.img === 'number') return item.img;
-    if (item.img?.uri) return { uri: item.img.uri };
     if (typeof item.img === 'string') return { uri: item.img };
     return require('../../assets/images/octo.png');
   };
@@ -40,7 +62,9 @@ const VendorProductCard = ({ item, onDelete }: { item: any, onDelete: (id: strin
         <Text style={styles.popularItemDesc} numberOfLines={1}>{item.desc || "Toledo's finest."}</Text>
         <View style={styles.priceRow}>
           <Text style={styles.popularItemPrice}>₱{item.price}</Text>
-          <View style={styles.editIconSmall}><Feather name="edit-3" size={14} color={COLORS.primary} /></View>
+          <TouchableOpacity style={styles.editIconSmall} onPress={() => onEdit(item)}>
+            <Feather name="edit-3" size={14} color={COLORS.primary} />
+          </TouchableOpacity>
         </View>
       </View>
     </View>
@@ -49,87 +73,230 @@ const VendorProductCard = ({ item, onDelete }: { item: any, onDelete: (id: strin
 
 export default function VendorInventory() {
   const router = useRouter();
-  const { products, addProduct, deleteProduct } = useProducts();
-  const { vendorProfile, updateProfile } = useVendor();
+  const { products, addProduct, updateProduct, deleteProduct } = useProducts();
+  const { vendorProfile, updateProfile, uploadStoreImage } = useVendor();
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [tempName, setTempName] = useState(vendorProfile.name);
-  const [tempDesc, setTempDesc] = useState(vendorProfile.description);
-
+  const [tempName, setTempName] = useState('');
+  const [tempDesc, setTempDesc] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newPrice, setNewPrice] = useState('');
-  const [newStock, setNewStock] = useState('');
-  const [newDesc, setNewDesc] = useState(''); 
-  const [newCategory, setNewCategory] = useState('Snacks'); // Category state preserved
-  const [orderType, setOrderType] = useState('Single Order'); 
-  const [newProductImage, setNewProductImage] = useState<string | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [selectedProductImageUri, setSelectedProductImageUri] = useState<string | null>(null);
+  const [productImagePreview, setProductImagePreview] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [productForm, setProductForm] = useState({
+    name: '',
+    desc: '',
+    price: '',
+    stock: '',
+    orderType: 'Single Order',
+    category: '',
+  });
+
+  useEffect(() => {
+    setTempName(vendorProfile.name || '');
+    setTempDesc(vendorProfile.description || '');
+  }, [vendorProfile.name, vendorProfile.description]);
+
+  const vendorProducts = useMemo(() => {
+    return products.filter((p: any) => String(p.vendorId) === String(vendorProfile.id));
+  }, [products, vendorProfile.id]);
 
   const groupedProducts = useMemo(() => {
-    const vendorItems = products.filter(p => p.vendorName === vendorProfile.name || p.vendorId === "v2");
     return [
-      { title: 'Special Packages', icon: 'gift-outline', data: vendorItems.filter((p: any) => p.orderType === 'Special Package') },
-      { title: 'Single Orders', icon: 'food-variant', data: vendorItems.filter((p: any) => p.orderType !== 'Special Package') },
-    ].filter(section => section.data.length > 0);
-  }, [products, vendorProfile.name]);
+      { title: 'Special Packages', icon: 'gift-outline', data: vendorProducts.filter((p: any) => p.orderType === 'Special Package') },
+      { title: 'Single Orders', icon: 'food-variant', data: vendorProducts.filter((p: any) => p.orderType !== 'Special Package') },
+    ].filter((section) => section.data.length > 0);
+  }, [vendorProducts]);
 
-  const handleAddProduct = () => {
-    if (!newName || !newPrice) return Alert.alert("Error", "Required fields missing");
-    addProduct({
-      id: Date.now().toString(),
-      name: newName,
-      price: newPrice,
-      stock: parseInt(newStock) || 0,
-      desc: newDesc || "A local favorite.",
-      category: newCategory, // Passing category logic preserved
-      orderType: orderType,
-      vendorName: vendorProfile.name, 
-      vendorId: "v2",
-      img: newProductImage ? { uri: newProductImage } : require('../../assets/images/octo.png'),
+  const resetProductForm = () => {
+    setProductForm({ name: '', desc: '', price: '', stock: '', orderType: 'Single Order', category: '' });
+    setEditingProduct(null);
+    setSelectedProductImageUri(null);
+    setProductImagePreview(null);
+  };
+
+  const openAddProduct = () => {
+    resetProductForm();
+    setModalVisible(true);
+  };
+
+  const openEditProduct = (product: Product) => {
+    setEditingProduct(product);
+    setProductForm({
+      name: product.name,
+      desc: product.desc || '',
+      price: String(product.price),
+      stock: String(product.stock || 0),
+      orderType: product.orderType || 'Single Order',
+      category: product.category || '',
     });
-    setModalVisible(false);
-    setNewName(''); setNewPrice(''); setNewStock(''); setNewDesc(''); setNewProductImage(null);
+    setSelectedProductImageUri(null);
+    setProductImagePreview(typeof product.img === 'string' ? product.img : null);
+    setModalVisible(true);
+  };
+
+  const handlePickProductImage = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        Alert.alert('Permission needed', 'Please allow access to your photos to add a product image.');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [4, 4],
+        quality: 0.8,
+      });
+
+      if (!result.canceled) {
+        const asset = result.assets?.[0];
+        if (asset?.uri) {
+          setSelectedProductImageUri(asset.uri);
+          setProductImagePreview(asset.uri);
+        }
+      }
+    } catch (error) {
+      Alert.alert('Image Error', 'Could not select the product photo.');
+    }
+  };
+
+  const uploadProductImage = async (uri: string) => {
+    const response = await fetch(uri);
+    const fileBlob = await response.blob();
+    const filePath = `${vendorProfile.id || 'vendor'}/product-${Date.now()}.jpg`;
+
+    const { error: uploadError } = await supabase.storage.from('store-images').upload(filePath, fileBlob, {
+      contentType: 'image/jpeg',
+      upsert: true,
+    });
+
+    if (uploadError) throw uploadError;
+
+    const { data: publicData } = supabase.storage.from('store-images').getPublicUrl(filePath);
+    if (publicData?.publicUrl) {
+      return `${publicData.publicUrl}?t=${Date.now()}`;
+    }
+
+    return null;
+  };
+
+  const handleSaveProduct = async () => {
+    if (!productForm.name.trim()) {
+      Alert.alert('Missing name', 'Please enter the product name.');
+      return;
+    }
+
+    let imageUrl = editingProduct?.img || null;
+
+    if (selectedProductImageUri) {
+      try {
+        setUploadingImage(true);
+        imageUrl = await uploadProductImage(selectedProductImageUri);
+      } catch (error) {
+        setUploadingImage(false);
+        Alert.alert('Upload failed', 'The product image could not be uploaded.');
+        return;
+      }
+    }
+
+    const payload = {
+      name: productForm.name.trim(),
+      desc: productForm.desc.trim(),
+      price: productForm.price.trim(),
+      stock: productForm.stock.trim(),
+      orderType: productForm.orderType,
+      category: productForm.category.trim(),
+      vendorId: vendorProfile.id,
+      vendorName: vendorProfile.name,
+      img: imageUrl,
+    };
+
+    const success = editingProduct ? await updateProduct(editingProduct.id, payload) : await addProduct(payload);
+    setUploadingImage(false);
+
+    if (success) {
+      Alert.alert(editingProduct ? 'Product updated' : 'Product added', 'Your changes are now live.');
+      setModalVisible(false);
+      resetProductForm();
+    } else {
+      Alert.alert('Update failed', 'Please try again.');
+    }
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    Alert.alert('Delete product', 'Remove this product from your shop?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const success = await deleteProduct(productId);
+          if (success) {
+            Alert.alert('Deleted', 'The product was removed.');
+          } else {
+            Alert.alert('Delete failed', 'Please try again.');
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleSaveProfile = async () => {
+    const success = await updateProfile({ name: tempName.trim(), description: tempDesc.trim() });
+    if (success) {
+      setIsEditingProfile(false);
+      Alert.alert('Saved', 'Your shop information has been updated.');
+    } else {
+      Alert.alert('Update failed', 'Please try again.');
+    }
   };
 
   return (
     <SafeAreaView style={styles.container}>
       <Stack.Screen options={{ headerShown: false }} />
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
-      
       <SectionList
         sections={groupedProducts}
-        keyExtractor={(item) => item.id}
-        stickySectionHeadersEnabled={false}
+        keyExtractor={(item: any) => item.id}
         ListHeaderComponent={() => (
           <View>
             <View style={styles.headerImageWrapper}>
-              <Image source={typeof vendorProfile.coverImage === 'string' ? { uri: vendorProfile.coverImage } : vendorProfile.coverImage} style={styles.headerImage} />
+              {vendorProfile.coverImage ? (
+                <Image source={{ uri: vendorProfile.coverImage }} style={styles.headerImage} />
+              ) : (
+                <View style={[styles.headerImage, styles.placeholderCover]}>
+                  <Feather name="image" size={40} color="#CBD5E1" />
+                  <Text style={styles.placeholderText}>Add your cover photo</Text>
+                </View>
+              )}
               <View style={styles.imageOverlay} />
               <TouchableOpacity onPress={() => router.replace('/login')} style={styles.backBtn}><Ionicons name="arrow-back" size={22} color={COLORS.secondary} /></TouchableOpacity>
               <TouchableOpacity style={styles.cameraOverlay} onPress={async () => {
-                 let result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, aspect: [16, 9], quality: 1 });
-                 if (!result.canceled) updateProfile({ coverImage: result.assets[0].uri });
+                try {
+                  const uploadedUrl = await uploadStoreImage();
+                  if (uploadedUrl) {
+                    Alert.alert('Success', 'Profile photo updated.');
+                  }
+                } catch (e) {
+                  Alert.alert('Error', 'Update failed.');
+                }
               }}><Feather name="camera" size={18} color="#FFF" /></TouchableOpacity>
             </View>
-
             <View style={styles.infoBox}>
               <View style={styles.titleRow}>
                 {isEditingProfile ? <TextInput style={styles.inputName} value={tempName} onChangeText={setTempName} autoFocus /> : <Text style={styles.vendorName}>{vendorProfile.name}</Text>}
-                <TouchableOpacity style={[styles.editCircle, isEditingProfile && {backgroundColor: COLORS.primary}]} onPress={() => isEditingProfile ? (updateProfile({ name: tempName, description: tempDesc }), setIsEditingProfile(false)) : setIsEditingProfile(true)}>
-                  <Feather name={isEditingProfile ? "check" : "edit-2"} size={16} color={isEditingProfile ? "#FFF" : COLORS.primary} />
+                <TouchableOpacity style={[styles.editCircle, isEditingProfile && { backgroundColor: COLORS.primary }]}
+                  onPress={() => (isEditingProfile ? handleSaveProfile() : setIsEditingProfile(true))}>
+                  <Feather name={isEditingProfile ? 'check' : 'edit-2'} size={16} color={isEditingProfile ? '#FFF' : COLORS.primary} />
                 </TouchableOpacity>
               </View>
               {!isEditingProfile && <Text style={styles.description}>{vendorProfile.description}</Text>}
               {isEditingProfile && <TextInput style={styles.inputDesc} value={tempDesc} onChangeText={setTempDesc} multiline />}
-              
-              <View style={styles.statsRow}>
-                <View style={styles.statTag}><Ionicons name="star" size={14} color="#FFD700" /><Text style={styles.statText}>4.8</Text></View>
-                <View style={styles.statTag}><MaterialCommunityIcons name="map-marker-distance" size={14} color={COLORS.primary} /><Text style={styles.statText}>1.2 km</Text></View>
-                <View style={styles.statTag}><Feather name="clock" size={14} color="#4CAF50" /><Text style={styles.statText}>15-20 min</Text></View>
-              </View>
-              
-              <TouchableOpacity style={styles.addMainBtn} onPress={() => setModalVisible(true)}>
-                  <Feather name="plus" size={18} color="#FFF" /><Text style={styles.addMainBtnText}>Add New Product</Text>
+              <TouchableOpacity style={styles.addMainBtn} onPress={openAddProduct}>
+                <Feather name="plus" size={18} color="#FFF" /><Text style={styles.addMainBtnText}>Add New Product</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -137,80 +304,56 @@ export default function VendorInventory() {
         renderSectionHeader={({ section: { title, icon } }) => (
           <View style={styles.sectionHeader}>
             <View style={styles.sectionLabelRow}>
-                <MaterialCommunityIcons name={icon as any} size={20} color={COLORS.primary} />
-                <Text style={styles.sectionTitle}>{title}</Text>
+              <MaterialCommunityIcons name={icon as any} size={20} color={COLORS.primary} />
+              <Text style={styles.sectionTitle}>{title}</Text>
             </View>
             <View style={styles.accentLine} />
           </View>
         )}
         renderItem={({ section, index }) => {
           if (index % 2 !== 0) return null;
-          const nextItem = section.data[index + 1];
           return (
             <View style={styles.gridRow}>
-              <VendorProductCard item={section.data[index]} onDelete={deleteProduct} />
-              {nextItem ? <VendorProductCard item={nextItem} onDelete={deleteProduct} /> : <View style={{ width: CARD_WIDTH }} />}
+              <VendorProductCard item={section.data[index]} onDelete={handleDeleteProduct} onEdit={openEditProduct} />
+              {section.data[index + 1] && <VendorProductCard item={section.data[index + 1]} onDelete={handleDeleteProduct} onEdit={openEditProduct} />}
             </View>
           );
         }}
-        contentContainerStyle={{ paddingBottom: 100 }}
       />
 
-      {/* MODAL WITH CATEGORY RESTORED */}
       <Modal visible={modalVisible} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
-            <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>New Product Entry</Text>
-                <ScrollView showsVerticalScrollIndicator={false}>
-                    <TouchableOpacity style={styles.productPhotoPicker} onPress={async () => {
-                         let result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, allowsEditing: true, aspect: [1, 1], quality: 1 });
-                         if (!result.canceled) setNewProductImage(result.assets[0].uri);
-                    }}>
-                        {newProductImage ? <Image source={{ uri: newProductImage }} style={styles.pickedImage} /> : (
-                            <View style={styles.photoPlaceholder}><Feather name="image" size={30} color="#AAA" /><Text style={styles.photoPlaceholderText}>Add Product Photo</Text></View>
-                        )}
-                    </TouchableOpacity>
-
-                    <Text style={styles.fieldLabel}>Service Type</Text>
-                    <View style={styles.rowSelector}>
-                        {['Single Order', 'Special Package'].map(t => (
-                            <TouchableOpacity key={t} onPress={() => setOrderType(t)} style={[styles.selectorBtn, orderType === t && styles.selectorBtnActive]}>
-                                <Text style={[styles.selectorBtnText, orderType === t && styles.selectorBtnTextActive]}>{t}</Text>
-                            </TouchableOpacity>
-                        ))}
-                    </View>
-
-                    <Text style={styles.fieldLabel}>Item Name</Text>
-                    <TextInput style={styles.inputField} placeholder="e.g. Special Takoyaki" value={newName} onChangeText={setNewName} />
-                    
-                    {/* --- CATEGORY SECTION ADDED BACK --- */}
-                    <Text style={styles.fieldLabel}>Category</Text>
-                    <View style={styles.catRow}>
-                      {['Snacks', 'Sweets', 'Beverages', 'Meals'].map(cat => (
-                        <TouchableOpacity key={cat} onPress={() => setNewCategory(cat)} style={[styles.catChip, newCategory === cat && styles.catChipActive]}>
-                          <Text style={[styles.catChipText, newCategory === cat && styles.catChipTextActive]}>{cat}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-
-                    <Text style={styles.fieldLabel}>Description</Text>
-                    <TextInput style={[styles.inputField, { height: 60 }]} placeholder="What's included?" value={newDesc} onChangeText={setNewDesc} multiline />
-
-                    <View style={{ flexDirection: 'row', gap: 10 }}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.fieldLabel}>Price (₱)</Text>
-                            <TextInput style={styles.inputField} placeholder="0" keyboardType="numeric" value={newPrice} onChangeText={setNewPrice} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.fieldLabel}>Stock</Text>
-                            <TextInput style={styles.inputField} placeholder="10" keyboardType="numeric" value={newStock} onChangeText={setNewStock} />
-                        </View>
-                    </View>
-
-                    <TouchableOpacity style={styles.saveBtn} onPress={handleAddProduct}><Text style={styles.saveBtnText}>Save Product</Text></TouchableOpacity>
-                    <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisible(false)}><Text style={styles.cancelBtnText}>Discard</Text></TouchableOpacity>
-                </ScrollView>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>{editingProduct ? 'Edit Product' : 'Add Product'}</Text>
+              <TouchableOpacity onPress={() => { setModalVisible(false); resetProductForm(); }}>
+                <Feather name="x" size={20} color={COLORS.secondary} />
+              </TouchableOpacity>
             </View>
+            <TextInput style={styles.modalInput} placeholder="Product name" value={productForm.name} onChangeText={(text) => setProductForm((prev) => ({ ...prev, name: text }))} />
+            <TextInput style={styles.modalInput} placeholder="Description" value={productForm.desc} onChangeText={(text) => setProductForm((prev) => ({ ...prev, desc: text }))} multiline />
+            <TextInput style={styles.modalInput} placeholder="Price" keyboardType="decimal-pad" value={productForm.price} onChangeText={(text) => setProductForm((prev) => ({ ...prev, price: text }))} />
+            <TextInput style={styles.modalInput} placeholder="Stock" keyboardType="number-pad" value={productForm.stock} onChangeText={(text) => setProductForm((prev) => ({ ...prev, stock: text }))} />
+            <TextInput style={styles.modalInput} placeholder="Category" value={productForm.category} onChangeText={(text) => setProductForm((prev) => ({ ...prev, category: text }))} />
+            <TouchableOpacity style={styles.imagePickerBtn} onPress={handlePickProductImage} disabled={uploadingImage}>
+              <Feather name="image" size={16} color={COLORS.primary} />
+              <Text style={styles.imagePickerText}>{productImagePreview ? 'Change Product Photo' : 'Add Product Photo'}</Text>
+            </TouchableOpacity>
+            {productImagePreview ? (
+              <Image source={{ uri: productImagePreview }} style={styles.productImagePreview} />
+            ) : null}
+            <View style={styles.toggleRow}>
+              <TouchableOpacity style={[styles.toggleChip, productForm.orderType === 'Single Order' && styles.toggleChipActive]} onPress={() => setProductForm((prev) => ({ ...prev, orderType: 'Single Order' }))}>
+                <Text style={[styles.toggleChipText, productForm.orderType === 'Single Order' && styles.toggleChipTextActive]}>Single Order</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.toggleChip, productForm.orderType === 'Special Package' && styles.toggleChipActive]} onPress={() => setProductForm((prev) => ({ ...prev, orderType: 'Special Package' }))}>
+                <Text style={[styles.toggleChipText, productForm.orderType === 'Special Package' && styles.toggleChipTextActive]}>Special Package</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity style={styles.saveProductBtn} onPress={handleSaveProduct} disabled={uploadingImage}>
+              <Text style={styles.saveProductBtnText}>{uploadingImage ? 'Uploading Photo...' : editingProduct ? 'Save Changes' : 'Add Product'}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </Modal>
     </SafeAreaView>
@@ -221,6 +364,8 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FFF' },
   headerImageWrapper: { height: 240, width: '100%' },
   headerImage: { width: '100%', height: '100%' },
+  placeholderCover: { backgroundColor: '#F1F5F9', justifyContent: 'center', alignItems: 'center' },
+  placeholderText: { color: '#64748B', fontSize: 14, marginTop: 8, fontWeight: '600' },
   imageOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.1)' },
   cameraOverlay: { position: 'absolute', bottom: 60, right: 25, backgroundColor: 'rgba(0,0,0,0.6)', padding: 12, borderRadius: 25 },
   backBtn: { position: 'absolute', top: 50, left: 20, backgroundColor: '#FFF', padding: 10, borderRadius: 15, elevation: 5 },
@@ -231,9 +376,6 @@ const styles = StyleSheet.create({
   editCircle: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#F5F5F5', justifyContent: 'center', alignItems: 'center' },
   description: { fontSize: 13, color: '#666', marginTop: 10, lineHeight: 20 },
   inputDesc: { fontSize: 13, backgroundColor: '#F9F9F9', padding: 10, borderRadius: 10, marginTop: 10 },
-  statsRow: { flexDirection: 'row', marginTop: 18, gap: 10 },
-  statTag: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F6F6F6', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, gap: 6 },
-  statText: { fontWeight: '800', color: COLORS.secondary, fontSize: 12 },
   addMainBtn: { backgroundColor: COLORS.secondary, flexDirection: 'row', padding: 16, borderRadius: 20, justifyContent: 'center', alignItems: 'center', gap: 10, marginTop: 20 },
   addMainBtnText: { color: '#FFF', fontWeight: '900', fontSize: 15 },
   sectionHeader: { paddingHorizontal: 25, marginTop: 35, marginBottom: 15 },
@@ -255,30 +397,19 @@ const styles = StyleSheet.create({
   priceRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   popularItemPrice: { fontSize: 17, fontWeight: '900', color: COLORS.primary },
   editIconSmall: { backgroundColor: '#F0F0F0', padding: 8, borderRadius: 10 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', justifyContent: 'center', padding: 20 },
-  modalContent: { backgroundColor: '#FFF', borderRadius: 35, padding: 25, maxHeight: '90%' },
-  modalTitle: { fontSize: 22, fontWeight: '900', color: COLORS.secondary, marginBottom: 20, textAlign: 'center' },
-  productPhotoPicker: { width: '100%', height: 160, backgroundColor: '#F8F8F8', borderRadius: 24, borderStyle: 'dashed', borderWidth: 2, borderColor: '#DDD', justifyContent: 'center', alignItems: 'center', marginBottom: 20, overflow: 'hidden' },
-  pickedImage: { width: '100%', height: '100%' },
-  photoPlaceholder: { alignItems: 'center' },
-  photoPlaceholderText: { fontSize: 12, color: '#AAA', fontWeight: '700', marginTop: 8 },
-  fieldLabel: { fontSize: 13, fontWeight: '800', color: COLORS.secondary, marginBottom: 8, marginTop: 15 },
-  rowSelector: { flexDirection: 'row', gap: 10 },
-  selectorBtn: { flex: 1, padding: 14, borderRadius: 16, borderWidth: 1.5, borderColor: '#EEE', alignItems: 'center' },
-  selectorBtnActive: { backgroundColor: COLORS.secondary, borderColor: COLORS.secondary },
-  selectorBtnText: { fontSize: 12, color: '#777', fontWeight: '800' },
-  selectorBtnTextActive: { color: '#FFF' },
-  inputField: { backgroundColor: '#F7F7F7', padding: 16, borderRadius: 16, fontSize: 14, color: '#333' },
-  
-  // Category styles added back
-  catRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 5 },
-  catChip: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: '#F0F0F0' },
-  catChipActive: { backgroundColor: COLORS.primary },
-  catChipText: { fontSize: 12, color: '#777', fontWeight: '700' },
-  catChipTextActive: { color: '#FFF' },
-
-  saveBtn: { backgroundColor: COLORS.primary, padding: 20, borderRadius: 22, alignItems: 'center', marginTop: 30 },
-  saveBtnText: { color: '#FFF', fontWeight: '900', fontSize: 18 },
-  cancelBtn: { padding: 15, alignItems: 'center' },
-  cancelBtnText: { color: '#BBB', fontWeight: '700' }
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  modalCard: { backgroundColor: '#FFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: 28 },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  modalTitle: { fontSize: 20, fontWeight: '900', color: COLORS.secondary },
+  modalInput: { backgroundColor: '#F7F7F7', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10, color: COLORS.secondary },
+  imagePickerBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#F5F5F5', paddingVertical: 12, borderRadius: 12, marginBottom: 10 },
+  imagePickerText: { color: COLORS.primary, fontWeight: '700' },
+  productImagePreview: { width: '100%', height: 140, borderRadius: 16, marginBottom: 12 },
+  toggleRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  toggleChip: { flex: 1, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: '#E5E7EB', alignItems: 'center' },
+  toggleChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  toggleChipText: { color: '#64748B', fontWeight: '700' },
+  toggleChipTextActive: { color: '#FFF' },
+  saveProductBtn: { backgroundColor: COLORS.secondary, paddingVertical: 14, borderRadius: 16, alignItems: 'center' },
+  saveProductBtnText: { color: '#FFF', fontWeight: '900' }
 });

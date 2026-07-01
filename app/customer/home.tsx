@@ -129,9 +129,10 @@ export default function UserDashboard() {
     
     products.forEach((product: any) => {
       const vendorName = product.vendorName || product.vendor_name || 'Independent Vendor';
-      if (!uniqueVendorsMap.has(vendorName)) {
-        uniqueVendorsMap.set(vendorName, {
-          id: `v-${vendorName.replace(/\s+/g, '-').toLowerCase()}`,
+      const vendorKey = product.vendorId ? String(product.vendorId) : vendorName;
+      if (!uniqueVendorsMap.has(vendorKey)) {
+        uniqueVendorsMap.set(vendorKey, {
+          id: product.vendorId ? String(product.vendorId) : `v-${vendorName.replace(/\s+/g, '-').toLowerCase()}`,
           name: vendorName,
           category: product.category || 'Local Vendor',
           categoryType: product.category || 'Snacks',
@@ -188,7 +189,7 @@ export default function UserDashboard() {
              <View style={styles.profilePlaceholder}><Text style={styles.profileInitial}>{firstName[0]}</Text></View>
           </TouchableOpacity>
         </View>
-        <Text style={styles.welcomeText}>Hi {firstName}, <Text style={styles.orderLabelText}>Don't Wait, Order Your Food!</Text></Text>
+        <Text style={styles.welcomeText}>Hi {firstName}, <Text style={styles.orderLabelText}>Don&apos;t Wait, Order Your Food!</Text></Text>
       </View>
 
       {/* --- REFRESH MONITOR LOADER --- */}

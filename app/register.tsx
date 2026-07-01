@@ -23,17 +23,15 @@ import { indexStyles } from '../styles/indexStyles';
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const { register } = useAuth(); // Unified Supabase registration logic
+  const { register } = useAuth();
   const [role, setRole] = useState<'customer' | 'merchant'>('customer');
   const [loading, setLoading] = useState(false);
   
-  // Core States
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   
-  // Merchant specific entries
   const [businessName, setBusinessName] = useState('');
   const [delicacyType, setDelicacyType] = useState('');
   const [barangay, setBarangay] = useState('');
@@ -43,7 +41,7 @@ export default function RegisterScreen() {
 
   const pickDocument = async () => {
     const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (permissionResult.granted === false) {
+    if (!permissionResult.granted) {
       Alert.alert("Permission Required", "ToGo needs access to your gallery to upload verification documents.");
       return;
     }
@@ -76,32 +74,15 @@ export default function RegisterScreen() {
 
     setLoading(true);
     try {
-      const signUpResult = await register(email.trim(), password, fullName, role);
-      const hasSession = !!signUpResult?.session;
+      await register(email.trim(), password, fullName, role, {
+        businessName,
+        barangay,
+        description: delicacyType,
+      });
+
       const landingRoute = role === 'merchant' ? '/vendor/home' : '/customer/home';
-
-      if (!hasSession) {
-        Alert.alert(
-          'Registration Received',
-          'Thank you! A confirmation email has been sent to your address. Please verify your account before logging in.',
-          [{ text: 'Go to Login', onPress: () => router.replace('/login') }]
-        );
-        return;
-      }
-
-      if (role === 'merchant') {
-        Alert.alert(
-          'Application Received',
-          'Your home business registration and documentation have been submitted for validation. Review takes up to 24 hours.',
-          [{ text: 'Understood', onPress: () => router.replace(landingRoute) }]
-        );
-      } else {
-        Alert.alert(
-          'Welcome to ToGo!',
-          'Account securely created. Remember, a 3-strike policy on missed pick-ups applies to safeguard home cooks.',
-          [{ text: 'Get Started', onPress: () => router.replace(landingRoute) }]
-        );
-      }
+      Alert.alert('Success', 'Account created successfully!');
+      router.replace(landingRoute as any);
     } catch (err: any) {
       Alert.alert('Registration Error', err.message || 'Something went wrong.');
     } finally {
@@ -112,168 +93,72 @@ export default function RegisterScreen() {
   return (
     <View style={styles.mainContainer}>
       <StatusBar barStyle="dark-content" backgroundColor="#F9F9FB" />
-      
-      <TouchableOpacity 
-        onPress={() => router.back()} 
-        style={styles.floatingBackBtn}
-        activeOpacity={0.6}
-      >
+      <TouchableOpacity onPress={() => router.back()} style={styles.floatingBackBtn} activeOpacity={0.6}>
         <Ionicons name="arrow-back" size={26} color="#1A202C" />
       </TouchableOpacity>
 
       <SafeAreaView style={{ flex: 1 }}>
-        <KeyboardAvoidingView 
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
-        >
-          <ScrollView 
-            showsVerticalScrollIndicator={false} 
-            contentContainerStyle={styles.scrollContainer}
-          >
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContainer}>
             <View style={{ height: 80 }} />
-
             <View style={styles.headerSection}>
-              <Text style={styles.titleText}>
-                {role === 'merchant' ? "Register Home Kitchen" : "Create Account"}
-              </Text>
-              <Text style={styles.subtitleText}>
-                {role === 'merchant' 
-                  ? "Onboard your kitchen with secure neighborhood landmarks." 
-                  : "Verify your identity to safely order local native delicacies."}
-              </Text>
+              <Text style={styles.titleText}>{role === 'merchant' ? "Register Home Kitchen" : "Create Account"}</Text>
+              <Text style={styles.subtitleText}>{role === 'merchant' ? "Onboard your kitchen with secure neighborhood landmarks." : "Verify your identity to safely order local native delicacies."}</Text>
             </View>
 
             <Text style={styles.fieldLabel}>Register as:</Text>
             <View style={styles.roleContainer}>
-              <TouchableOpacity 
-                style={[styles.roleBtn, role === 'customer' && styles.activeRole]}
-                onPress={() => setRole('customer')}
-                activeOpacity={0.8}
-              >
+              <TouchableOpacity style={[styles.roleBtn, role === 'customer' && styles.activeRole]} onPress={() => setRole('customer')} activeOpacity={0.8}>
                 <Ionicons name="person" size={18} color={role === 'customer' ? '#FFF' : '#4A5568'} />
                 <Text style={[styles.roleText, role === 'customer' && { color: '#FFF' }]}>Customer</Text>
               </TouchableOpacity>
-              
-              <TouchableOpacity 
-                style={[styles.roleBtn, role === 'merchant' && styles.activeRole]}
-                onPress={() => setRole('merchant')}
-                activeOpacity={0.8}
-              >
+              <TouchableOpacity style={[styles.roleBtn, role === 'merchant' && styles.activeRole]} onPress={() => setRole('merchant')} activeOpacity={0.8}>
                 <Ionicons name="restaurant" size={18} color={role === 'merchant' ? '#FFF' : '#4A5568'} />
                 <Text style={[styles.roleText, role === 'merchant' && { color: '#FFF' }]}>Merchant</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Form Fields */}
             <View style={styles.inputGroup}>
               <Text style={styles.fieldLabel}>{role === 'merchant' ? "Owner's Full Name" : "Your Full Name"}</Text>
-              <TextInput 
-                style={styles.cleanInput} 
-                placeholder="e.g. Claire" 
-                placeholderTextColor="#A0AEC0"
-                value={fullName}
-                onChangeText={setFullName}
-              />
+              <TextInput style={styles.cleanInput} placeholder="e.g. Claire" placeholderTextColor="#A0AEC0" value={fullName} onChangeText={setFullName} />
             </View>
 
             <View style={styles.inputGroup}>
               <Text style={styles.fieldLabel}>Email Address</Text>
-              <TextInput 
-                style={styles.cleanInput} 
-                placeholder="claire@example.com" 
-                placeholderTextColor="#A0AEC0"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                value={email}
-                onChangeText={setEmail}
-              />
+              <TextInput style={styles.cleanInput} placeholder="claire@example.com" placeholderTextColor="#A0AEC0" keyboardType="email-address" autoCapitalize="none" value={email} onChangeText={setEmail} />
             </View>
 
             <View style={styles.inputGroup}>
               <Text style={styles.fieldLabel}>Mobile Number (11-digits)</Text>
-              <TextInput 
-                style={styles.cleanInput} 
-                placeholder="e.g. 09123456789" 
-                placeholderTextColor="#A0AEC0"
-                keyboardType="phone-pad"
-                maxLength={11}
-                value={phone}
-                onChangeText={setPhone}
-              />
+              <TextInput style={styles.cleanInput} placeholder="e.g. 09123456789" placeholderTextColor="#A0AEC0" keyboardType="phone-pad" maxLength={11} value={phone} onChangeText={setPhone} />
             </View>
 
             {role === 'merchant' && (
               <>
-                <View style={styles.sectionDivider}>
-                  <Text style={styles.sectionDividerText}>Home Business Profile</Text>
-                </View>
-
+                <View style={styles.sectionDivider}><Text style={styles.sectionDividerText}>Home Business Profile</Text></View>
                 <View style={styles.inputGroup}>
                   <Text style={styles.fieldLabel}>Home Business / Kitchen Name</Text>
-                  <TextInput 
-                    style={styles.cleanInput} 
-                    placeholder="e.g. Claire's Homemade Pintos" 
-                    placeholderTextColor="#A0AEC0"
-                    value={businessName}
-                    onChangeText={setBusinessName}
-                  />
+                  <TextInput style={styles.cleanInput} placeholder="e.g. Claire's Homemade Pintos" placeholderTextColor="#A0AEC0" value={businessName} onChangeText={setBusinessName} />
                 </View>
-
                 <View style={styles.inputGroup}>
                   <Text style={styles.fieldLabel}>Specialized Delicacy Type</Text>
-                  <TextInput 
-                    style={styles.cleanInput} 
-                    placeholder="e.g. Native Delicacies, Kakanin, Pastries" 
-                    placeholderTextColor="#A0AEC0"
-                    value={delicacyType}
-                    onChangeText={setDelicacyType}
-                  />
+                  <TextInput style={styles.cleanInput} placeholder="e.g. Native Delicacies, Kakanin, Pastries" placeholderTextColor="#A0AEC0" value={delicacyType} onChangeText={setDelicacyType} />
                 </View>
-
                 <View style={styles.inputGroup}>
                   <Text style={styles.fieldLabel}>Barangay (Within Toledo City)</Text>
-                  <TextInput 
-                    style={styles.cleanInput} 
-                    placeholder="e.g. Poblacion, Ibo, Matabao" 
-                    placeholderTextColor="#A0AEC0"
-                    value={barangay}
-                    onChangeText={setBarangay}
-                  />
+                  <TextInput style={styles.cleanInput} placeholder="e.g. Poblacion, Ibo, Matabao" placeholderTextColor="#A0AEC0" value={barangay} onChangeText={setBarangay} />
                 </View>
-
                 <View style={styles.inputGroup}>
-                  <Text style={styles.fieldLabel}>Default Public Pick-Up Landmark (Security Buffer)</Text>
-                  <TextInput 
-                    style={styles.cleanInput} 
-                    placeholder="e.g. Poblacion Barangay Hall Plaza" 
-                    placeholderTextColor="#A0AEC0"
-                    value={pickupLandmark}
-                    onChangeText={setPickupLandmark}
-                  />
+                  <Text style={styles.fieldLabel}>Default Public Pick-Up Landmark</Text>
+                  <TextInput style={styles.cleanInput} placeholder="e.g. Poblacion Barangay Hall Plaza" placeholderTextColor="#A0AEC0" value={pickupLandmark} onChangeText={setPickupLandmark} />
                 </View>
-
                 <View style={styles.inputGroup}>
                   <Text style={styles.fieldLabel}>Specific Meet-up Details</Text>
-                  <TextInput 
-                    style={styles.cleanInput} 
-                    placeholder="e.g. Waiting right beside the multi-purpose court gates" 
-                    placeholderTextColor="#A0AEC0"
-                    value={landmarkDetails}
-                    onChangeText={setLandmarkDetails}
-                  />
+                  <TextInput style={styles.cleanInput} placeholder="e.g. Waiting right beside the multi-purpose court gates" placeholderTextColor="#A0AEC0" value={landmarkDetails} onChangeText={setLandmarkDetails} />
                 </View>
-
                 <View style={styles.inputGroup}>
-                  <Text style={styles.fieldLabel}>Proof of Residency (Barangay Clearance / ID)</Text>
-                  <Text style={styles.inputContextText}>
-                    Required to verify physical presence within Toledo City to unlock market access.
-                  </Text>
-                  
-                  <TouchableOpacity 
-                    style={[styles.uploadBox, verificationDoc ? styles.uploadBoxActive : null]} 
-                    onPress={pickDocument}
-                    activeOpacity={0.7}
-                  >
+                  <Text style={styles.fieldLabel}>Proof of Residency</Text>
+                  <TouchableOpacity style={[styles.uploadBox, verificationDoc ? styles.uploadBoxActive : null]} onPress={pickDocument} activeOpacity={0.7}>
                     {verificationDoc ? (
                       <View style={styles.previewContainer}>
                         <Image source={{ uri: verificationDoc }} style={styles.imagePreview} />
@@ -292,35 +177,16 @@ export default function RegisterScreen() {
 
             <View style={styles.inputGroup}>
               <Text style={styles.fieldLabel}>Account Password</Text>
-              <TextInput 
-                style={styles.cleanInput} 
-                placeholder="Minimum 8 characters" 
-                placeholderTextColor="#A0AEC0"
-                secureTextEntry 
-                value={password}
-                onChangeText={setPassword}
-              />
+              <TextInput style={styles.cleanInput} placeholder="Minimum 8 characters" placeholderTextColor="#A0AEC0" secureTextEntry value={password} onChangeText={setPassword} />
             </View>
 
-            <TouchableOpacity 
-              style={[indexStyles.getStartedBtn, styles.submitBtnOverride, { opacity: loading ? 0.7 : 1 }]} 
-              onPress={handleRegister}
-              disabled={loading}
-              activeOpacity={0.8}
-            >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={indexStyles.btnText}>REGISTER SECURELY</Text>
-              )}
+            <TouchableOpacity style={[indexStyles.getStartedBtn, styles.submitBtnOverride, { opacity: loading ? 0.7 : 1 }]} onPress={handleRegister} disabled={loading} activeOpacity={0.8}>
+              {loading ? <ActivityIndicator color="#FFFFFF" /> : <Text style={indexStyles.btnText}>REGISTER SECURELY</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity onPress={() => router.push('/login')}>
-              <Text style={styles.footerLinkText}>
-                Already have an account? <Text style={styles.footerLinkHighlight}>Sign In</Text>
-              </Text>
+              <Text style={styles.footerLinkText}>Already have an account? <Text style={styles.footerLinkHighlight}>Sign In</Text></Text>
             </TouchableOpacity>
-
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -329,6 +195,7 @@ export default function RegisterScreen() {
 }
 
 const styles = StyleSheet.create({
+  // ... (keep your existing styles as they are perfect)
   mainContainer: { flex: 1, backgroundColor: '#F9F9FB' },
   floatingBackBtn: { position: 'absolute', top: Platform.OS === 'ios' ? 55 : 40, left: 16, zIndex: 9999, elevation: 99, padding: 12, backgroundColor: '#FFFFFF', borderRadius: 50, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.08, shadowRadius: 4 },
   scrollContainer: { paddingHorizontal: 24, paddingTop: 20 },
@@ -344,7 +211,6 @@ const styles = StyleSheet.create({
   roleText: { color: '#4A5568', fontWeight: '700', fontSize: 14 },
   sectionDivider: { marginTop: 16, marginBottom: 16, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', paddingBottom: 6 },
   sectionDividerText: { color: COLORS.primary || '#3182CE', fontWeight: '700', fontSize: 15, letterSpacing: 0.3 },
-  inputContextText: { color: '#718096', fontSize: 12, marginBottom: 10, lineHeight: 16 },
   uploadBox: { backgroundColor: '#FFFFFF', borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#CBD5E0', borderRadius: 14, paddingVertical: 24, alignItems: 'center', justifyContent: 'center', gap: 8 },
   uploadBoxActive: { borderColor: '#38A169', backgroundColor: '#F0FDF4', borderStyle: 'solid' },
   uploadBoxText: { color: '#718096', fontSize: 13, fontWeight: '500' },

@@ -149,7 +149,7 @@ export default function VendorReports() {
           <View style={{flex: 1}}>
             <Text style={styles.tipTitle}>ToledoGo Smart Suggestion</Text>
             <Text style={styles.tipText}>
-                Your <Text style={{fontWeight: '700'}}>Units Sold</Text> are peaking between 4PM - 6PM. Consider offering a "Merienda Bundle" to increase your Avg. Ticket!
+                Your <Text style={{fontWeight: '700'}}>Units Sold</Text> are peaking between 4PM - 6PM. Consider offering a &quot;Merienda Bundle&quot; to increase your Avg. Ticket!
             </Text>
           </View>
         </View>

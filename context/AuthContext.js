@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase'; 
+import { supabase } from '../lib/supabase';
 
 const AuthContext = createContext();
 
@@ -8,29 +8,56 @@ export const AuthProvider = ({ children }) => {
   const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  const fetchUserProfile = async (userId) => {
+    if (!userId) {
+      setUserData(null);
+      setLoading(false);
+      return null;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (error && error.code !== 'PGRST116') throw error;
+      setUserData(data || null);
+      return data || null;
+    } catch (err) {
+      console.error('Error fetching user profile rows:', err?.message || err);
+      setUserData(null);
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    // 1. Get initial session active status
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        fetchUserProfile(session.user.id);
+    const initializeAuth = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+
+      if (currentUser) {
+        await fetchUserProfile(currentUser.id);
       } else {
         setLoading(false);
       }
-    });
+    };
 
-    // 2. Listen to auth state transitions live
+    initializeAuth();
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      // 🚨 FIX: If a password recovery workflow is active, 
-      // stop this listener from hijacking navigation or trying to fetch profiles
       if (event === 'PASSWORD_RECOVERY') {
         setLoading(false);
-        return; 
+        return;
       }
 
       const currentUser = session?.user ?? null;
       setUser(currentUser);
-      
+
       if (currentUser) {
         await fetchUserProfile(currentUser.id);
       } else {
@@ -44,48 +71,80 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  const fetchUserProfile = async (userId) => {
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
-
-      if (error) throw error;
-      setUserData(data);
-    } catch (err) {
-      console.error("Error fetching user profile rows:", err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const register = async (email, password, name, role) => {
+  const register = async (email, password, name, role, vendorInfo = {}) => {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { fullName: name } }
+      options: { data: { fullName: name } },
     });
 
     if (error) throw error;
 
-    if (data?.user) {
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .insert([
-          { 
-            id: data.user.id, 
-            name, 
-            email, 
-            role, 
-            created_at: new Date() 
-          }
-        ]);
-        
-      if (profileError) throw profileError;
+    const user = data?.user ?? data?.session?.user;
+    if (!user) {
+      throw new Error('Registration succeeded but no user session was returned. Please verify your account and try again.');
     }
-    return data;
+
+    const normalizedRole = typeof role === 'string' ? role.toLowerCase() : 'customer';
+    const profilePayload = {
+      id: user.id,
+      name,
+      email,
+      role: normalizedRole,
+      created_at: new Date().toISOString(),
+    };
+
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .upsert([profilePayload], { onConflict: 'id' });
+
+    if (profileError) throw profileError;
+
+    let sessionUser = user;
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData?.session?.user) {
+      sessionUser = sessionData.session.user;
+    } else {
+      const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+      if (!signInError && signInData?.user) {
+        sessionUser = signInData.user;
+      }
+    }
+
+    if (normalizedRole === 'merchant') {
+      const merchantPayload = {
+        id: sessionUser.id,
+        business_name: vendorInfo.businessName || name,
+        delicacy_type: vendorInfo.delicacyType || null,
+        barangay: vendorInfo.barangay || '',
+        pickup_landmark: vendorInfo.pickupLandmark || '',
+        landmark_details: vendorInfo.landmarkDetails || null,
+      };
+
+      const { error: merchantError } = await supabase
+        .from('merchants')
+        .upsert([merchantPayload], { onConflict: 'id' });
+
+      if (merchantError) throw merchantError;
+
+      const vendorPayload = {
+        user_id: sessionUser.id,
+        owner_name: name,
+        store_name: vendorInfo.businessName || name,
+        location: vendorInfo.barangay || '',
+        description: vendorInfo.description || '',
+        created_at: new Date().toISOString(),
+      };
+
+      const { error: vendorError } = await supabase
+        .from('vendors')
+        .upsert([vendorPayload], { onConflict: 'user_id' });
+
+      if (vendorError) throw vendorError;
+    }
+
+    await fetchUserProfile(sessionUser.id);
+    return { data, user: sessionUser, profile: profilePayload };
   };
 
   const login = async (email, password) => {
@@ -93,8 +152,11 @@ export const AuthProvider = ({ children }) => {
       email,
       password,
     });
+
     if (error) throw error;
-    return data;
+
+    const profile = await fetchUserProfile(data?.user?.id);
+    return { ...data, profile };
   };
 
   const logout = async () => {

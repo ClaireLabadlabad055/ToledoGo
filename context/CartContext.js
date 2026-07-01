@@ -1,5 +1,5 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
-import { supabase } from '../lib/supabase'; 
+import { supabase } from '../lib/supabase';
 
 const CartContext = createContext();
 
@@ -7,24 +7,56 @@ export const CartProvider = ({ children }) => {
   const [cartItems, setCartItems] = useState([]);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(false);
-  
+
   const [userProfile, setUserProfile] = useState({
-    name: "Claire Labadlabad",
-    email: "claire.it@cctc.edu.ph",
-    phone: "0912 345 6789",
+    name: 'Customer',
+    email: '',
+    phone: '',
     profileImage: null,
-    address: "Poblacion, Toledo City, Cebu",
-    landmark: "Near Toledo City Science High School"
+    address: '',
+    landmark: ''
   });
 
+  const fetchProfile = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (error && error.code !== 'PGRST116') throw error;
+
+      if (data) {
+        setUserProfile((prev) => ({
+          ...prev,
+          name: data.name || prev.name,
+          email: data.email || prev.email,
+          phone: data.phone || prev.phone,
+        }));
+      }
+    } catch (err) {
+      console.error('Fetch profile error:', err?.message || err);
+    }
+  };
+
   useEffect(() => {
-    // Initial sync with database
     fetchCart();
     fetchOrders();
+    fetchProfile();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      fetchCart();
+      fetchOrders();
+      fetchProfile();
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  // --- 🛒 CART OPERATIONS ---
-  
   const fetchCart = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -35,11 +67,11 @@ export const CartProvider = ({ children }) => {
       .eq('user_id', user.id);
 
     if (error) {
-      console.error("Fetch Cart Error:", error.message);
+      console.error('Fetch Cart Error:', error.message);
       return;
     }
 
-    const mappedItems = (data || []).map(item => ({
+    const mappedItems = (data || []).map((item) => ({
       id: item.product_id,
       db_row_id: item.id,
       name: item.name,
@@ -55,7 +87,7 @@ export const CartProvider = ({ children }) => {
     if (!user) return;
 
     const targetVendor = product.vendorName || 'Independent Vendor';
-    const existing = cartItems.find(item => item.id === product.id && item.vendorName === targetVendor);
+    const existing = cartItems.find((item) => item.id === product.id && item.vendorName === targetVendor);
 
     if (existing) {
       await supabase.from('cart_items')
@@ -76,7 +108,7 @@ export const CartProvider = ({ children }) => {
   };
 
   const updateQty = async (id, change) => {
-    const targetItem = cartItems.find(item => item.id === id);
+    const targetItem = cartItems.find((item) => item.id === id);
     if (!targetItem) return;
 
     const newQty = targetItem.quantity + change;
@@ -89,7 +121,7 @@ export const CartProvider = ({ children }) => {
   };
 
   const removeFromCart = async (id) => {
-    const targetItem = cartItems.find(item => item.id === id);
+    const targetItem = cartItems.find((item) => item.id === id);
     if (!targetItem) return;
 
     await supabase.from('cart_items').delete().eq('id', targetItem.db_row_id);
@@ -104,8 +136,6 @@ export const CartProvider = ({ children }) => {
     }
   };
 
-  // --- 📦 ORDER OPERATIONS ---
-
   const fetchOrders = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -118,7 +148,7 @@ export const CartProvider = ({ children }) => {
 
     if (error) return;
 
-    setOrders((data || []).map(order => ({
+    setOrders((data || []).map((order) => ({
       id: order.order_id,
       checkoutId: order.checkout_id,
       vendorName: order.vendor_name,
@@ -131,18 +161,17 @@ export const CartProvider = ({ children }) => {
 
   const placeOrder = async (deliveryMethod = 'Delivery') => {
     if (cartItems.length === 0) return null;
-    
+
     setLoading(true);
     const { data: { user } } = await supabase.auth.getUser();
     const checkoutId = `CH-${Date.now().toString().slice(-4)}`;
 
-    // Grouping logic remains the same...
     const groupedByVendor = cartItems.reduce((acc, item) => {
       acc[item.vendorName] = [...(acc[item.vendorName] || []), item];
       return acc;
     }, {});
 
-    const ordersToInsert = Object.keys(groupedByVendor).map(vName => ({
+    const ordersToInsert = Object.keys(groupedByVendor).map((vName) => ({
       user_id: user.id,
       order_id: `TG-${vName.substring(0, 2).toUpperCase()}-${Math.floor(Math.random() * 9000)}`,
       checkout_id: checkoutId,
@@ -152,26 +181,57 @@ export const CartProvider = ({ children }) => {
       delivery_method: deliveryMethod,
       status: 'Preparing',
       customer_name: userProfile.name,
-      shipping_address: userProfile.address
+      shipping_address: userProfile.address || 'Toledo City, Cebu'
     }));
 
     const { error } = await supabase.from('orders').insert(ordersToInsert);
-    
+
     if (!error) {
       await clearCart();
       await fetchOrders();
       setLoading(false);
       return { checkoutId };
     }
-    
+
     setLoading(false);
     return null;
   };
 
+  const updateProfile = async (newData) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return false;
+
+    const profilePayload = {
+      name: newData.name,
+      phone: newData.phone,
+      email: newData.email || userProfile.email,
+    };
+
+    const { error } = await supabase
+      .from('profiles')
+      .update(profilePayload)
+      .eq('id', user.id);
+
+    if (error) throw error;
+
+    setUserProfile((prev) => ({ ...prev, ...newData, ...profilePayload }));
+    return true;
+  };
+
   return (
-    <CartContext.Provider value={{ 
-      cartItems, orders, userProfile, setUserProfile, updateProfile: (u) => setUserProfile({...userProfile, ...u}),
-      addToCart, removeFromCart, updateQty, clearCart, loading, placeOrder, updateOrderStatus: fetchOrders 
+    <CartContext.Provider value={{
+      cartItems,
+      orders,
+      userProfile,
+      setUserProfile,
+      updateProfile,
+      addToCart,
+      removeFromCart,
+      updateQty,
+      clearCart,
+      loading,
+      placeOrder,
+      updateOrderStatus: fetchOrders
     }}>
       {children}
     </CartContext.Provider>

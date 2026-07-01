@@ -1,193 +1,112 @@
-import React, { useState } from 'react';
-import { 
-  View, Text, Image, TouchableOpacity, SafeAreaView, StyleSheet, 
-  Dimensions, ScrollView, TextInput, Alert, StatusBar, KeyboardAvoidingView, Platform 
-} from 'react-native';
-import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useRouter, Stack } from 'expo-router';
-import * as ImagePicker from 'expo-image-picker'; 
+import React, { useEffect, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { supabase } from '../../lib/supabase';
 import { COLORS } from '../../styles/globalStyles';
 
-const { width } = Dimensions.get('window');
-
 export default function VendorProfileEdit() {
-  const router = useRouter();
+  const [vendorData, setVendorData] = useState({ name: '', location: '', landmark: '', description: '' });
+  const [loading, setLoading] = useState(true);
 
-  // --- VENDOR PROFILE STATE ---
-  const [vendorName, setVendorName] = useState("Takoyaki Corner");
-  const [description, setDescription] = useState("Authentic Japanese-style Takoyaki in the heart of Toledo City. Freshly made every day with premium ingredients.");
-  const [location, setLocation] = useState("Poblacion, Toledo City (Near Plaza)");
-  const [coverImage, setCoverImage] = useState<string | null>(null);
+  useEffect(() => {
+    const loadVendor = async () => {
+      try {
+        setLoading(true);
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
 
-  // ✅ LOGIC: Image Selection
-  const pickCoverPhoto = async () => {
-    let result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [16, 9],
-      quality: 1,
-    });
+        const { data, error } = await supabase
+          .from('vendors')
+          .select('*')
+          .eq('user_id', user.id)
+          .maybeSingle();
 
-    if (!result.canceled) {
-      setCoverImage(result.assets[0].uri);
+        if (error) throw error;
+
+        if (data) {
+          setVendorData({
+            name: data.store_name || '',
+            location: data.location || '',
+            landmark: '',
+            description: data.description || '',
+          });
+        }
+      } catch (error) {
+        console.error('Failed loading vendor profile:', error);
+        Alert.alert('Error', 'Could not load your store information.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadVendor();
+  }, []);
+
+  const handleUpdate = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Please sign in again to save your profile.');
+
+      const payload = {
+        user_id: user.id,
+        store_name: vendorData.name.trim() || null,
+        location: vendorData.location.trim() || null,
+        description: [vendorData.description, vendorData.landmark].filter(Boolean).join(' • ') || null,
+      };
+
+      const { error } = await supabase.from('vendors').upsert([payload], { onConflict: 'user_id' });
+      if (error) throw error;
+
+      Alert.alert('Saved', 'Store details were updated successfully.');
+    } catch (error) {
+      console.error('Failed updating vendor profile:', error);
+      Alert.alert('Error', 'Unable to save your changes right now.');
     }
-  };
-
-  // ✅ LOGIC: Save Changes
-  const handleSaveChanges = () => {
-    if (!vendorName || !location) {
-      Alert.alert("Error", "Store Name and Location are required.");
-      return;
-    }
-    
-    // In your Capstone, this is where you would update Firebase/Database
-    Alert.alert("Success", "Your shop profile has been updated!", [
-      { text: "OK", onPress: () => router.back() }
-    ]);
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Stack.Screen options={{ headerShown: false }} />
-      <StatusBar barStyle="light-content" />
-
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === "ios" ? "padding" : "height"} 
-        style={{ flex: 1 }}
-      >
-        <ScrollView showsVerticalScrollIndicator={false}>
-          
-          {/* --- EDITABLE COVER PHOTO --- */}
-          <View style={styles.imageHeader}>
-            <Image 
-              source={coverImage ? { uri: coverImage } : require('../../assets/images/cstbg.jpg')} 
-              style={styles.coverImg} 
-            />
-            <View style={styles.overlay} />
-            
-            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-              <Feather name="x" size={22} color={COLORS.secondary} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.cameraBtn} onPress={pickCoverPhoto}>
-              <MaterialCommunityIcons name="camera-flip" size={24} color="#FFF" />
-              <Text style={styles.cameraBtnText}>Change Cover Photo</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* --- EDITABLE FIELDS --- */}
-          <View style={styles.formContainer}>
-            <Text style={styles.sectionLabel}>Shop Branding</Text>
-            
-            <View style={styles.inputGroup}>
-              <Text style={styles.fieldLabel}>Store Name</Text>
-              <TextInput 
-                style={styles.input} 
-                value={vendorName} 
-                onChangeText={setVendorName}
-                placeholder="e.g. Takoyaki Corner"
-              />
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.fieldLabel}>Store Location</Text>
-              <View style={styles.locationInputRow}>
-                <Ionicons name="location" size={18} color={COLORS.primary} />
-                <TextInput 
-                  style={[styles.input, { flex: 1, borderBottomWidth: 0, marginTop: 0 }]} 
-                  value={location} 
-                  onChangeText={setLocation}
-                  placeholder="Street, Barangay, City"
-                />
-              </View>
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.fieldLabel}>Shop Description</Text>
-              <TextInput 
-                style={[styles.input, styles.textArea]} 
-                value={description} 
-                onChangeText={setDescription}
-                multiline
-                numberOfLines={4}
-                placeholder="Tell customers about your delicacies..."
-              />
-            </View>
-
-            <TouchableOpacity style={styles.saveButton} onPress={handleSaveChanges}>
-              <Text style={styles.saveButtonText}>Update Public Profile</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.infoNote}>
-              Note: These changes will be visible to all customers on the ToledoGo app.
-            </Text>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+    <ScrollView style={styles.container}>
+      <Text style={styles.header}>Edit Store Details</Text>
+      {loading ? (
+        <ActivityIndicator size="large" color={COLORS.primary} />
+      ) : (
+        <View>
+          <TextInput
+            style={styles.input}
+            placeholder="Store Name"
+            value={vendorData.name}
+            onChangeText={(t) => setVendorData({ ...vendorData, name: t })}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Address"
+            value={vendorData.location}
+            onChangeText={(t) => setVendorData({ ...vendorData, location: t })}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Meet-up/Landmark"
+            value={vendorData.landmark}
+            onChangeText={(t) => setVendorData({ ...vendorData, landmark: t })}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder="Store Description"
+            value={vendorData.description}
+            onChangeText={(t) => setVendorData({ ...vendorData, description: t })}
+          />
+          <TouchableOpacity style={styles.saveBtn} onPress={handleUpdate}>
+            <Text style={styles.saveBtnText}>Save Changes</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#FBFBFB' },
-  imageHeader: { height: 250, width: '100%', position: 'relative' },
-  coverImg: { width: '100%', height: '100%', resizeMode: 'cover' },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.2)' },
-  backBtn: { position: 'absolute', top: 50, left: 20, backgroundColor: '#FFF', padding: 10, borderRadius: 15, elevation: 5 },
-  
-  cameraBtn: { 
-    position: 'absolute', 
-    bottom: 20, 
-    alignSelf: 'center', 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    backgroundColor: 'rgba(0,0,0,0.6)', 
-    paddingHorizontal: 20, 
-    paddingVertical: 10, 
-    borderRadius: 25,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.3)'
-  },
-  cameraBtnText: { color: '#FFF', fontWeight: '700', marginLeft: 8, fontSize: 13 },
-
-  formContainer: { 
-    padding: 25, 
-    backgroundColor: '#FBFBFB', 
-    borderTopLeftRadius: 35, 
-    borderTopRightRadius: 35, 
-    marginTop: -30 
-  },
-  sectionLabel: { fontSize: 18, fontWeight: '800', color: COLORS.secondary, marginBottom: 20 },
-  inputGroup: { marginBottom: 20 },
-  fieldLabel: { fontSize: 12, fontWeight: '700', color: '#AAA', textTransform: 'uppercase', marginBottom: 8 },
-  input: { 
-    fontSize: 15, 
-    color: COLORS.secondary, 
-    fontWeight: '600', 
-    paddingVertical: 12, 
-    borderBottomWidth: 1, 
-    borderBottomColor: '#EEE' 
-  },
-  locationInputRow: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    borderBottomWidth: 1, 
-    borderBottomColor: '#EEE',
-    gap: 5
-  },
-  textArea: { height: 100, textAlignVertical: 'top', backgroundColor: '#F0F0F0', borderRadius: 15, paddingHorizontal: 15, marginTop: 10, borderBottomWidth: 0 },
-  
-  saveButton: { 
-    backgroundColor: COLORS.primary, 
-    padding: 18, 
-    borderRadius: 20, 
-    alignItems: 'center', 
-    marginTop: 20,
-    elevation: 4,
-    shadowColor: COLORS.primary,
-    shadowOpacity: 0.3,
-    shadowRadius: 10
-  },
-  saveButtonText: { color: '#FFF', fontWeight: '800', fontSize: 16 },
-  infoNote: { textAlign: 'center', color: '#BBB', fontSize: 11, marginTop: 20, fontStyle: 'italic' }
+  container: { flex: 1, padding: 20, backgroundColor: '#FBFBFB' },
+  header: { fontSize: 22, fontWeight: '800', marginBottom: 20, color: '#333' },
+  input: { backgroundColor: '#FFF', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#EEE' },
+  saveBtn: { backgroundColor: COLORS.primary, padding: 18, borderRadius: 15, alignItems: 'center' },
+  saveBtnText: { color: '#FFF', fontWeight: 'bold' },
 });

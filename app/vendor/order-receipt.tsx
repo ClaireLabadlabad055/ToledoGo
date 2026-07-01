@@ -1,17 +1,44 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useCart } from '../../context/CartContext';
+import { supabase } from '../../lib/supabase';
 import { COLORS } from '../../styles/globalStyles';
 
 export default function OrderReceipt() {
   const { orderId } = useLocalSearchParams();
   const router = useRouter();
-  const { orders, updateOrderStatus } = useCart();
+  const [order, setOrder] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
 
-  // Find the specific order scanned
-  const order = orders.find(o => o.id === orderId);
+  useEffect(() => {
+    if (orderId) fetchOrderDetails();
+  }, [orderId]);
+
+  const fetchOrderDetails = async () => {
+    setLoading(true);
+    const { data, error } = await supabase
+      .from('orders')
+      .select('*, items:order_items(*)')
+      .eq('id', orderId)
+      .single();
+
+    if (data) setOrder(data);
+    setLoading(false);
+  };
+
+  const handleComplete = async () => {
+    const { error } = await supabase
+      .from('orders')
+      .update({ status: 'Completed' })
+      .eq('id', orderId);
+
+    if (!error) {
+      router.replace('/vendor/home');
+    }
+  };
+
+  if (loading) return <View style={styles.container}><ActivityIndicator size="large" color={COLORS.primary} /></View>;
 
   if (!order) {
     return (
@@ -22,43 +49,31 @@ export default function OrderReceipt() {
     );
   }
 
-  const handleComplete = () => {
-    updateOrderStatus(order.id, 'Completed');
-    router.replace('/vendor/home'); // Go back to dashboard after finishing
-  };
-
   return (
     <View style={styles.container}>
       <View style={styles.receiptCard}>
         <MaterialCommunityIcons name="check-circle" size={50} color="#4CAF50" style={{alignSelf: 'center'}} />
         <Text style={styles.title}>Order Verified</Text>
         <Text style={styles.orderId}>Ref: {order.id}</Text>
-        
         <View style={styles.divider} />
-
         <Text style={styles.sectionLabel}>Customer Details</Text>
-        <Text style={styles.detailText}>{order.customerName}</Text>
-        <Text style={styles.subDetailText}>{order.shippingAddress}</Text>
-
+        <Text style={styles.detailText}>{order.customer_name}</Text>
+        <Text style={styles.subDetailText}>{order.shipping_address}</Text>
         <View style={styles.divider} />
-
         <Text style={styles.sectionLabel}>Order Summary</Text>
-        {order.items.map((item, index) => (
+        {order.items?.map((item: any, index: number) => (
           <View key={index} style={styles.itemRow}>
             <Text style={styles.itemText}>{item.qty}x {item.name}</Text>
             <Text style={styles.priceText}>₱{item.price * item.qty}</Text>
           </View>
         ))}
-
         <View style={styles.totalRow}>
           <Text style={styles.totalLabel}>Total Paid</Text>
           <Text style={styles.totalAmount}>₱{order.total}</Text>
         </View>
-
         <TouchableOpacity style={styles.completeBtn} onPress={handleComplete}>
           <Text style={styles.completeBtnText}>Confirm Pickup & Close</Text>
         </TouchableOpacity>
-        
         <TouchableOpacity style={styles.cancelBtn} onPress={() => router.back()}>
           <Text style={styles.cancelText}>Cancel</Text>
         </TouchableOpacity>
@@ -69,6 +84,8 @@ export default function OrderReceipt() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'rgba(0,0,0,0.05)', justifyContent: 'center', padding: 20 },
+  // ADDED THIS MISSING STYLE:
+  errorContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   receiptCard: { backgroundColor: '#FFF', borderRadius: 30, padding: 25, elevation: 5 },
   title: { fontSize: 22, fontWeight: '800', textAlign: 'center', color: COLORS.secondary, marginTop: 10 },
   orderId: { textAlign: 'center', color: '#888', marginBottom: 20 },
